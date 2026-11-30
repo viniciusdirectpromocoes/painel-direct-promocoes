@@ -8,7 +8,7 @@ import { textoDiarias, quantidadeDiarias, pendenteDaDiaria } from "../../core/re
 import { AnimatedNumber } from "../../components/AnimatedNumber";
 import { redesDasLojas } from "../../core/redes";
 import { copiarTexto } from "../../core/clipboard";
-import { agruparDividas, DividasAgrupadas } from "./DividasAgrupadas";
+import { agruparPorDiarista, DividasAgrupadas } from "./DividasAgrupadas";
 import { FiltroMultiplo } from "./FiltroMultiplo";
 import "../../styles/forms.css";
 
@@ -174,17 +174,19 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
   async function copiarPendencias() {
     if (!pendencias.length) return;
     const blocos = gruposPendencias.map(({ rede, itens, subtotal }) => {
-      const linhas = itens.map((l) => {
-        const loja = lojasPorId.get(l.lojaId ?? "");
-        const detalhes = [loja?.nome, l.setor].filter(Boolean).join(" · ");
-        const pago = l.categoria === "Dívida" ? valorPagoDaDivida(l) : l.pagoValor ?? 0;
-        const datas = l.diasTrabalhados.length ? `\nDias trabalhados: ${l.diasTrabalhados.map(dataCurta).join(", ")}` : "";
-        const dia = l.diaPagamento ? `\nDia previsto para pagamento: ${l.diaPagamento}` : "";
-        return `${nomeDoLancamento(l)} — ${moeda(valorEmAberto(l))} em aberto${detalhes ? `\n${detalhes}` : ""}${datas}${dia}${pago ? `\nJá pago: ${moeda(pago)}` : ""}`;
-      });
-      return [`${rede || "Sem rede"} — Subtotal em aberto: ${moeda(subtotal)}`, ...linhas].join("\n\n");
+      const nomeRede = rede || "Sem rede";
+      const linhas = agruparPorDiarista(itens, dados.diaristas, true)
+        .map((linha) => "grupo" in linha
+          ? {
+              nome: linha.grupo.nome,
+              saldo: centavos(linha.grupo.itens.reduce((soma, item) => soma + valorEmAberto(item), 0)),
+            }
+          : { nome: nomeDoLancamento(linha.lancamento), saldo: valorEmAberto(linha.lancamento) })
+        .sort((a, b) => b.saldo - a.saldo || a.nome.localeCompare(b.nome, "pt-BR"))
+        .map(({ nome, saldo }) => `• ${nome} — ${moeda(saldo)}`);
+      return [`🏪 *${nomeRede}*`, ...linhas, `💰 *Total ${nomeRede}: ${moeda(subtotal)}*`].join("\n");
     });
-    const texto = ["PENDÊNCIAS DE PAGAMENTO", ...blocos, `Total em aberto: ${moeda(totalPendenciasVisiveis)}`].join("\n\n");
+    const texto = [...blocos, `🧾 *Total de todas as redes: ${moeda(totalPendenciasVisiveis)}*`].join("\n\n");
     const copiado = await copiarTexto(texto);
     notificar(copiado ? "Pendências copiadas" : "Não foi possível copiar. Tente novamente.");
   }
@@ -575,7 +577,7 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
             </header>
           )}
           <ul className="lista">
-            {agruparDividas(itens, dados.diaristas).map((linha) => {
+            {agruparPorDiarista(itens, dados.diaristas).map((linha) => {
               if ("grupo" in linha) {
                 return (
                   <DividasAgrupadas key={linha.grupo.chave} grupo={linha.grupo} coresDasRedes={coresDasRedes} visao={filtro === "pendentes" || filtro === "pagos" ? filtro : "todos"} pagar={abrirPagamento} editar={editar} excluir={excluir} />

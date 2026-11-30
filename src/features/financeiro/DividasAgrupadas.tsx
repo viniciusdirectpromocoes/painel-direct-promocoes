@@ -10,7 +10,7 @@ type LinhaFinanceira = { lancamento: Lancamento } | { grupo: GrupoDividas };
 const normalizar = (texto: string) => texto.trim().replace(/\s+/g, " ").normalize("NFD")
   .replace(/\p{Diacritic}/gu, "").toLocaleLowerCase("pt-BR");
 
-export function agruparDividas(lista: Lancamento[], diaristas: Diarista[]): LinhaFinanceira[] {
+export function agruparPorDiarista(lista: Lancamento[], diaristas: Diarista[], incluirDiarias = false): LinhaFinanceira[] {
   const porId = new Map(diaristas.map((diarista) => [diarista.id, diarista.nome]));
   const porNome = new Map<string, string | null>();
   for (const { id, nome } of diaristas) {
@@ -21,7 +21,7 @@ export function agruparDividas(lista: Lancamento[], diaristas: Diarista[]): Linh
   const linhas: LinhaFinanceira[] = [];
   const grupos = new Map<string, GrupoDividas>();
   for (const lancamento of lista) {
-    if (lancamento.categoria !== "Dívida") {
+    if (lancamento.categoria !== "Dívida" && !(incluirDiarias && lancamento.categoria === "Diárias")) {
       linhas.push({ lancamento });
       continue;
     }
