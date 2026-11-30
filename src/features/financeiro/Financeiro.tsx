@@ -70,6 +70,29 @@ const dataSemAno = (iso: string) => {
   return d && m ? `${d}/${m}` : iso;
 };
 
+function agruparPendenciasPorRede(
+  pendencias: Lancamento[],
+  redeDoLancamento: (l: Lancamento) => string,
+  redesSelecionadas: string[],
+) {
+  const grupos = new Map<string, Lancamento[]>();
+  for (const item of pendencias) {
+    const rede = redeDoLancamento(item);
+    const itens = grupos.get(rede);
+    if (itens) itens.push(item);
+    else grupos.set(rede, [item]);
+  }
+  const ordem = new Map(redesSelecionadas.map((rede, indice) => [rede, indice]));
+  return [...grupos].sort(([a], [b]) => {
+    if (!a || !b) return a ? -1 : b ? 1 : 0;
+    return (ordem.get(a) ?? ordem.size) - (ordem.get(b) ?? ordem.size) || a.localeCompare(b, "pt-BR");
+  }).map(([rede, itens]) => ({
+    rede,
+    itens,
+    subtotal: centavos(itens.reduce((soma, item) => soma + valorEmAberto(item), 0)),
+  }));
+}
+
 /** Quanto uma diarista tem pendente, somando todas as suas diárias. */
 function pendenteDaDiarista(lancamentos: Lancamento[], diaristaId: string) {
   return centavos(
@@ -140,20 +163,28 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
   const pendencias = pendenciasSelecionadas.length
     ? lancamentosVisiveis.filter((l) => pendenciasSelecionadas.includes(l.id))
     : lancamentosVisiveis;
-  const lista = agruparDividas(filtro === "pendentes" ? pendencias : lancamentosVisiveis, dados.diaristas);
+  const gruposPendencias = filtro === "pendentes" ? agruparPendenciasPorRede(pendencias, redeDoLancamento, redesSelecionadas) : [];
+  const totalPendenciasVisiveis = centavos(gruposPendencias.reduce((soma, grupo) => soma + grupo.subtotal, 0));
+  const secoes = filtro === "pendentes" ? gruposPendencias :
+    [{ rede: "", itens: lancamentosVisiveis, subtotal: 0 }];
+  const opcoesPendencias = filtro === "pendentes"
+    ? agruparPendenciasPorRede(lancamentosVisiveis, redeDoLancamento, redesSelecionadas).flatMap(({ itens }) => itens)
+    : [];
 
   async function copiarPendencias() {
     if (!pendencias.length) return;
-    const linhas = pendencias.map((l) => {
-      const loja = lojasPorId.get(l.lojaId ?? "");
-      const detalhes = [redeDoLancamento(l) || "Sem rede", loja?.nome, l.setor].filter(Boolean).join(" · ");
-      const pago = l.categoria === "Dívida" ? valorPagoDaDivida(l) : l.pagoValor ?? 0;
-      const datas = l.diasTrabalhados.length ? `\nDias trabalhados: ${l.diasTrabalhados.map(dataCurta).join(", ")}` : "";
-      const dia = l.diaPagamento ? `\nDia previsto para pagamento: ${l.diaPagamento}` : "";
-      return `${nomeDoLancamento(l)} — ${moeda(valorEmAberto(l))} em aberto\n${detalhes}${datas}${dia}${pago ? `\nJá pago: ${moeda(pago)}` : ""}`;
+    const blocos = gruposPendencias.map(({ rede, itens, subtotal }) => {
+      const linhas = itens.map((l) => {
+        const loja = lojasPorId.get(l.lojaId ?? "");
+        const detalhes = [loja?.nome, l.setor].filter(Boolean).join(" · ");
+        const pago = l.categoria === "Dívida" ? valorPagoDaDivida(l) : l.pagoValor ?? 0;
+        const datas = l.diasTrabalhados.length ? `\nDias trabalhados: ${l.diasTrabalhados.map(dataCurta).join(", ")}` : "";
+        const dia = l.diaPagamento ? `\nDia previsto para pagamento: ${l.diaPagamento}` : "";
+        return `${nomeDoLancamento(l)} — ${moeda(valorEmAberto(l))} em aberto${detalhes ? `\n${detalhes}` : ""}${datas}${dia}${pago ? `\nJá pago: ${moeda(pago)}` : ""}`;
+      });
+      return [`${rede || "Sem rede"} — Subtotal em aberto: ${moeda(subtotal)}`, ...linhas].join("\n\n");
     });
-    const total = centavos(pendencias.reduce((soma, l) => soma + valorEmAberto(l), 0));
-    const texto = ["PENDÊNCIAS DE PAGAMENTO", ...linhas, `Total em aberto: ${moeda(total)}`].join("\n\n");
+    const texto = ["PENDÊNCIAS DE PAGAMENTO", ...blocos, `Total em aberto: ${moeda(totalPendenciasVisiveis)}`].join("\n\n");
     const copiado = await copiarTexto(texto);
     notificar(copiado ? "Pendências copiadas" : "Não foi possível copiar. Tente novamente.");
   }
@@ -512,11 +543,12 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
               setLojasSelecionadas(ids);
               setPendenciasSelecionadas([]);
             }} />
-            <FiltroMultiplo titulo="Lançamentos" opcoes={lancamentosVisiveis.map((l) => ({
+            <FiltroMultiplo titulo="Lançamentos" opcoes={opcoesPendencias.map((l) => ({
               valor: l.id,
-              rotulo: [nomeDoLancamento(l), lojasPorId.get(l.lojaId ?? "")?.nome || redeDoLancamento(l), moeda(valorEmAberto(l))].filter(Boolean).join(" · "),
+              rotulo: [redeDoLancamento(l) || "Sem rede", nomeDoLancamento(l), lojasPorId.get(l.lojaId ?? "")?.nome, moeda(valorEmAberto(l))].filter(Boolean).join(" · "),
             }))} selecionados={pendenciasSelecionadas} onChange={setPendenciasSelecionadas} />
             <div className="financeiro-filtros-acoes">
+              <span className="financeiro-pendencias-total">Total exibido <strong>{moeda(totalPendenciasVisiveis)}</strong></span>
               {(busca || redesSelecionadas.length > 0 || lojasSelecionadas.length > 0 || pendenciasSelecionadas.length > 0) && (
                 <button type="button" className="link" onClick={() => {
                   setBusca("");
@@ -532,11 +564,18 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
 
         {dados.lancamentos.length === 0 ? (
           <p className="vazio">Nenhum lançamento ainda. Clique em "+ Cadastrar" para começar.</p>
-        ) : lista.length === 0 ? (
+        ) : (filtro === "pendentes" ? pendencias.length : lancamentosVisiveis.length) === 0 ? (
           <p className="vazio">Nenhum lançamento com esses filtros.</p>
-        ) : (
+        ) : secoes.map(({ rede, itens, subtotal }) => (
+          <section className={filtro === "pendentes" ? "financeiro-pendencias-rede" : undefined} key={rede}>
+          {filtro === "pendentes" && (
+            <header className="financeiro-pendencias-subtotal" data-cor-rede={coresDasRedes.get(rede)}>
+              <h3>{rede || "Sem rede"}</h3>
+              <span>Em aberto <strong>{moeda(subtotal)}</strong></span>
+            </header>
+          )}
           <ul className="lista">
-            {lista.map((linha) => {
+            {agruparDividas(itens, dados.diaristas).map((linha) => {
               if ("grupo" in linha) {
                 return (
                   <DividasAgrupadas key={linha.grupo.chave} grupo={linha.grupo} coresDasRedes={coresDasRedes} visao={filtro === "pendentes" || filtro === "pagos" ? filtro : "todos"} pagar={abrirPagamento} editar={editar} excluir={excluir} />
@@ -636,7 +675,8 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
               );
             })}
           </ul>
-        )}
+          </section>
+        ))}
       </section>
 
       {dividaPagando && (
