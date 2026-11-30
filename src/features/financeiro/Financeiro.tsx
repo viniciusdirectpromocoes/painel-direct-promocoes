@@ -7,7 +7,9 @@ import { FORMA_PAGAMENTO, SETORES, VALOR_DIARIA } from "../../core/constants";
 import { textoDiarias, quantidadeDiarias, pendenteDaDiaria } from "../../core/regras";
 import { AnimatedNumber } from "../../components/AnimatedNumber";
 import { redesDasLojas } from "../../core/redes";
+import { copiarTexto } from "../../core/clipboard";
 import { agruparDividas, DividasAgrupadas } from "./DividasAgrupadas";
+import { FiltroMultiplo } from "./FiltroMultiplo";
 import "../../styles/forms.css";
 
 type Props = { dados: Dados; setDados: SetDados; notificar: (t: string) => void };
@@ -86,6 +88,9 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
   const [erro, setErro] = useState("");
   const [filtro, setFiltro] = useState<Filtro>("todos");
   const [busca, setBusca] = useState("");
+  const [redesSelecionadas, setRedesSelecionadas] = useState<string[]>([]);
+  const [lojasSelecionadas, setLojasSelecionadas] = useState<string[]>([]);
+  const [pendenciasSelecionadas, setPendenciasSelecionadas] = useState<string[]>([]);
 
   const todosSetores = useMemo(() => [...SETORES, ...dados.setoresExtras], [dados.setoresExtras]);
   const coresDasRedes = useMemo(
@@ -108,18 +113,50 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
     [dados.lancamentos],
   );
 
-  const lista = useMemo(() => {
-    const termo = busca.trim().toLowerCase();
-    const filtrados = dados.lancamentos
+  const lojasPorId = useMemo(() => new Map(dados.lojas.map((loja) => [loja.id, loja])), [dados.lojas]);
+  const nomesPorId = useMemo(() => new Map(dados.diaristas.map((d) => [d.id, d.nome])), [dados.diaristas]);
+  const redeDoLancamento = (l: Lancamento) => l.rede?.trim() || lojasPorId.get(l.lojaId ?? "")?.rede.trim() || "";
+  const nomeDoLancamento = (l: Lancamento) => nomesPorId.get(l.diaristaId ?? "") ?? l.descricao;
+  const opcoesRedes = [...new Set([
+    ...coresDasRedes.keys(),
+    ...dados.lancamentos.filter((l) => valorEmAberto(l) > 0).map(redeDoLancamento).filter(Boolean),
+  ])].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const opcoesLojas = dados.lojas
+    .filter((loja) => !redesSelecionadas.length || redesSelecionadas.includes(loja.rede.trim()))
+    .sort((a, b) => a.rede.localeCompare(b.rede, "pt-BR") || a.nome.localeCompare(b.nome, "pt-BR"));
+
+  const termo = busca.trim().toLowerCase();
+  const lancamentosVisiveis = dados.lancamentos
       .filter((l) => {
-        if (filtro === "pendentes") return valorEmAberto(l) > 0;
+        if (filtro === "pendentes") return valorEmAberto(l) > 0 &&
+          (!redesSelecionadas.length || redesSelecionadas.includes(redeDoLancamento(l))) &&
+          (!lojasSelecionadas.length || lojasSelecionadas.includes(l.lojaId ?? ""));
         if (filtro === "pagos") return l.categoria === "Pagamento" || (l.categoria === "Dívida" && valorPagoDaDivida(l) > 0);
         return filtro === "todos" || l.categoria === filtro;
       })
-      .filter((l) => [l.descricao, l.setor, l.rede].some((valor) => valor?.toLowerCase().includes(termo)))
+      .filter((l) => [nomeDoLancamento(l), l.descricao, l.setor, redeDoLancamento(l), lojasPorId.get(l.lojaId ?? "")?.nome]
+        .some((valor) => valor?.toLowerCase().includes(termo)))
       .sort((a, b) => (b.pagoEm || b.data || "").localeCompare(a.pagoEm || a.data || ""));
-    return agruparDividas(filtrados, dados.diaristas);
-  }, [dados.lancamentos, dados.diaristas, filtro, busca]);
+  const pendencias = pendenciasSelecionadas.length
+    ? lancamentosVisiveis.filter((l) => pendenciasSelecionadas.includes(l.id))
+    : lancamentosVisiveis;
+  const lista = agruparDividas(filtro === "pendentes" ? pendencias : lancamentosVisiveis, dados.diaristas);
+
+  async function copiarPendencias() {
+    if (!pendencias.length) return;
+    const linhas = pendencias.map((l) => {
+      const loja = lojasPorId.get(l.lojaId ?? "");
+      const detalhes = [redeDoLancamento(l) || "Sem rede", loja?.nome, l.setor].filter(Boolean).join(" · ");
+      const pago = l.categoria === "Dívida" ? valorPagoDaDivida(l) : l.pagoValor ?? 0;
+      const datas = l.diasTrabalhados.length ? `\nDias trabalhados: ${l.diasTrabalhados.map(dataCurta).join(", ")}` : "";
+      const dia = l.diaPagamento ? `\nDia previsto para pagamento: ${l.diaPagamento}` : "";
+      return `${nomeDoLancamento(l)} — ${moeda(valorEmAberto(l))} em aberto\n${detalhes}${datas}${dia}${pago ? `\nJá pago: ${moeda(pago)}` : ""}`;
+    });
+    const total = centavos(pendencias.reduce((soma, l) => soma + valorEmAberto(l), 0));
+    const texto = ["PENDÊNCIAS DE PAGAMENTO", ...linhas, `Total em aberto: ${moeda(total)}`].join("\n\n");
+    const copiado = await copiarTexto(texto);
+    notificar(copiado ? "Pendências copiadas" : "Não foi possível copiar. Tente novamente.");
+  }
 
   const valorNumerico = lerValor(form.valor);
   const diariasCalculadas = textoDiarias(valorNumerico);
@@ -238,6 +275,7 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
           id, categoria: "Dívida", descricao: diarista?.nome ?? nomeDigitado, diaristaId: diarista?.id,
           valor, formaPagamento: FORMA_PAGAMENTO, pagoValor,
           setor: "", diasTrabalhados: [], diaPagamento: 0, rede: form.rede,
+          lojaId: form.lojaId || undefined,
           data: original?.data ?? form.data, pagoEm: pagoValor === valor ? original?.pagoEm ?? hoje() : undefined,
         };
         return { ...estado, lancamentos: upsert(estado.lancamentos, item) };
@@ -385,6 +423,7 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
         return { ...l, pagoValor, pagoEm: pagoValor === l.valor ? data : undefined };
       }),
     }));
+    if (valor === saldoPagamento) setPendenciasSelecionadas((ids) => ids.filter((id) => id !== dividaPagando.id));
     fecharPagamento();
     notificar(valor === saldoPagamento ? "Dívida quitada" : "Pagamento parcial registrado");
   }
@@ -397,6 +436,7 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
       const lancamentos = l.alocacoes ? reverterAlocacoes(semLancamento, l.alocacoes) : semLancamento;
       return { ...estado, lancamentos };
     });
+    setPendenciasSelecionadas((ids) => ids.filter((id) => id !== l.id));
     if (editandoId === l.id) fecharForm();
     notificar("Lançamento excluído");
   }
@@ -436,7 +476,10 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
           type="search"
           placeholder="Buscar por diarista, rede, loja ou setor"
           value={busca}
-          onChange={(e) => setBusca(e.target.value)}
+          onChange={(e) => {
+            setBusca(e.target.value);
+            setPendenciasSelecionadas([]);
+          }}
           aria-label="Buscar lançamentos"
         />
 
@@ -457,6 +500,35 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
             ))}
           </div>
         </div>
+
+        {filtro === "pendentes" && (
+          <div className="financeiro-filtros-pendencias" aria-label="Filtros de pendências">
+            <FiltroMultiplo titulo="Redes" opcoes={opcoesRedes.map((rede) => ({ valor: rede, rotulo: rede }))} selecionados={redesSelecionadas} onChange={(redes) => {
+              setRedesSelecionadas(redes);
+              setLojasSelecionadas((ids) => ids.filter((id) => !redes.length || redes.includes(lojasPorId.get(id)?.rede.trim() ?? "")));
+              setPendenciasSelecionadas([]);
+            }} />
+            <FiltroMultiplo titulo="Lojas" opcoes={opcoesLojas.map((loja) => ({ valor: loja.id, rotulo: `${loja.rede} · ${loja.nome}` }))} selecionados={lojasSelecionadas} onChange={(ids) => {
+              setLojasSelecionadas(ids);
+              setPendenciasSelecionadas([]);
+            }} />
+            <FiltroMultiplo titulo="Lançamentos" opcoes={lancamentosVisiveis.map((l) => ({
+              valor: l.id,
+              rotulo: [nomeDoLancamento(l), lojasPorId.get(l.lojaId ?? "")?.nome || redeDoLancamento(l), moeda(valorEmAberto(l))].filter(Boolean).join(" · "),
+            }))} selecionados={pendenciasSelecionadas} onChange={setPendenciasSelecionadas} />
+            <div className="financeiro-filtros-acoes">
+              {(busca || redesSelecionadas.length > 0 || lojasSelecionadas.length > 0 || pendenciasSelecionadas.length > 0) && (
+                <button type="button" className="link" onClick={() => {
+                  setBusca("");
+                  setRedesSelecionadas([]);
+                  setLojasSelecionadas([]);
+                  setPendenciasSelecionadas([]);
+                }}>Limpar filtros</button>
+              )}
+              <button type="button" className="botao primario mini" onClick={copiarPendencias} disabled={!pendencias.length}>Copiar pendências</button>
+            </div>
+          </div>
+        )}
 
         {dados.lancamentos.length === 0 ? (
           <p className="vazio">Nenhum lançamento ainda. Clique em "+ Cadastrar" para começar.</p>
@@ -653,10 +725,29 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
                     </label>
                     <label className="campo span-2">
                       <span>Rede do supermercado (opcional)</span>
-                      <select value={form.rede} onChange={(e) => atualizar("rede", e.target.value)}>
+                      <select value={form.rede} onChange={(e) => {
+                        const rede = e.target.value;
+                        setForm((atual) => ({
+                          ...atual, rede,
+                          lojaId: lojasPorId.get(atual.lojaId)?.rede.trim() === rede ? atual.lojaId : "",
+                        }));
+                      }}>
                         <option value="">Selecione a rede</option>
                         {form.rede && !coresDasRedes.has(form.rede) && <option>{form.rede}</option>}
                         {[...coresDasRedes.keys()].map((rede) => <option key={rede}>{rede}</option>)}
+                      </select>
+                    </label>
+                    <label className="campo span-2">
+                      <span>Loja (opcional)</span>
+                      <select value={form.lojaId} onChange={(e) => {
+                        const lojaId = e.target.value;
+                        setForm((atual) => ({ ...atual, lojaId, rede: lojasPorId.get(lojaId)?.rede.trim() ?? atual.rede }));
+                      }}>
+                        <option value="">Selecione a loja</option>
+                        {form.lojaId && !lojasPorId.has(form.lojaId) && <option value={form.lojaId}>Loja fora do cadastro</option>}
+                        {dados.lojas.filter((loja) => !form.rede || loja.rede.trim() === form.rede).map((loja) => (
+                          <option key={loja.id} value={loja.id}>{loja.rede} · {loja.nome}</option>
+                        ))}
                       </select>
                     </label>
                   </div>
