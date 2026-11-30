@@ -182,35 +182,28 @@ export function Pedidos({ dados, setDados, notificar }: Props) {
     notificar(form.id ? "Pedido atualizado" : "Pedido registrado");
   }
 
-  async function copiar(pedido: Pedido) {
+  function textoDaSolicitacao(pedido: Pedido, datas: string[]) {
     const loja = lojasPorId.get(pedido.lojaId);
-    const diarista = pedido.diaristaId && diaristasPorId.get(pedido.diaristaId);
-    const datas = datasDoPedido(pedido);
-    const texto = [
-      loja ? `Loja: ${loja.rede} · ${loja.nome}` : "Loja não cadastrada",
-      loja?.endereco && `Endereço: ${loja.endereco}`,
-      `Setor: ${setorPadraoDoPedido(pedido.setor, setores) || pedido.setor}`,
-      `Horário: ${horarioPedido(pedido)}`,
-      `Datas: ${datas.map(dataCurta).join(", ")}`,
-      rotuloDiarias(datas.length * (pedido.quantidadeDiaristas ?? 1)),
-      `Diaristas por dia: ${pedido.quantidadeDiaristas ?? 1}`,
-      diarista ? `Diarista: ${diarista.nome}` : "Diarista a definir",
-    ].filter(Boolean).join("\n");
+    return [
+      "📋 *NOVA SOLICITAÇÃO*",
+      `🏪 Rede: ${loja?.rede || "Não informada"}`,
+      `🛒 Loja: ${loja?.nome || "Não informada"}`,
+      `📌 Setor: ${setorPadraoDoPedido(pedido.setor, setores) || pedido.setor || "Não informado"}`,
+      `🕒 Horário: ${horarioPedido(pedido)}`,
+      `📅 Dias: ${datas.map(dataCurta).join(", ") || "Não informados"}`,
+      `📍 Endereço: ${loja?.endereco || "Não informado"}`,
+    ].join("\n");
+  }
+
+  async function copiar(pedido: Pedido) {
+    const texto = textoDaSolicitacao(pedido, datasDoPedido(pedido));
     notificar(await copiarTexto(texto) ? "Pedido copiado" : "Não foi possível copiar o pedido.");
   }
 
   async function copiarPedidos() {
-    const blocos = gruposPedidos.map(({ rede, itens, diarias }) => {
-      const nomeRede = rede || "Sem rede";
-      const linhas = itens.map(({ pedido, loja, datas, diarias }) => {
-        const setor = setorPadraoDoPedido(pedido.setor, setores) || pedido.setor;
-        const diarista = pedido.diaristaId && diaristasPorId.get(pedido.diaristaId);
-        const dias = datas.length ? datas.map(dataCurta).join(", ") : "Datas não informadas";
-        return `• ${[loja?.nome || "Loja não cadastrada", setor, horarioPedido(pedido), dias, rotuloDiarias(diarias), diarista ? diarista.nome : "Diarista a definir"].filter(Boolean).join(" · ")}`;
-      });
-      return [`🏪 *${nomeRede}*`, ...linhas, `📋 *Total ${nomeRede}: ${rotuloDiarias(diarias)}*`].join("\n");
-    });
-    const texto = [...blocos, `🧾 *Total de todas as redes: ${rotuloDiarias(totalDiarias)}*`].join("\n\n");
+    const texto = gruposPedidos.flatMap(({ itens }) =>
+      itens.map(({ pedido, datas }) => textoDaSolicitacao(pedido, datas)),
+    ).join("\n\n");
     notificar(await copiarTexto(texto) ? "Pedidos copiados" : "Não foi possível copiar os pedidos.");
   }
 
