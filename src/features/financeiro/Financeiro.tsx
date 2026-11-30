@@ -9,7 +9,7 @@ import { AnimatedNumber } from "../../components/AnimatedNumber";
 import { redesDasLojas } from "../../core/redes";
 import { copiarTexto } from "../../core/clipboard";
 import { agruparPorDiarista, DividasAgrupadas } from "./DividasAgrupadas";
-import { FiltroMultiplo } from "./FiltroMultiplo";
+import { FiltroMultiplo } from "../../components/FiltroMultiplo";
 import "../../styles/forms.css";
 
 type Props = { dados: Dados; setDados: SetDados; notificar: (t: string) => void };

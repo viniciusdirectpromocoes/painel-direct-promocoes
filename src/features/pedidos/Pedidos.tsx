@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { copiarTexto } from "../../core/clipboard";
 import { CamposJornada } from "../../components/CamposJornada";
+import { FiltroMultiplo } from "../../components/FiltroMultiplo";
 import { dataCurta, moeda, uid } from "../../core/format";
+import { redesDasLojas } from "../../core/redes";
 import { calcularHoraFim, chaveSetor, setorPadraoDoPedido, setoresDoPedido, tarifaDaOperacao } from "../../core/operacao";
 import { upsert } from "../../core/store";
 import type { Dados, Loja, Pedido, SetDados } from "../../core/types";
@@ -47,6 +49,9 @@ export function Pedidos({ dados, setDados, notificar }: Props) {
   const [erro, setErro] = useState("");
   const [novoSetor, setNovoSetor] = useState<string | null>(null);
   const [erroSetor, setErroSetor] = useState("");
+  const [redesSelecionadas, setRedesSelecionadas] = useState<string[]>([]);
+  const [lojasSelecionadas, setLojasSelecionadas] = useState<string[]>([]);
+  const [pedidosSelecionados, setPedidosSelecionados] = useState<string[]>([]);
   const tituloForm = useRef<HTMLHeadingElement>(null);
   const tituloFormId = form ? form.id ?? "novo" : null;
   const setores = setoresDoPedido(dados.setoresPedidosExtras);
@@ -62,6 +67,25 @@ export function Pedidos({ dados, setDados, notificar }: Props) {
   }
   const lojaSelecionada = form && lojasPorId.get(form.lojaId);
   const tarifa = lojaSelecionada ? tarifaDaOperacao(dados, lojaSelecionada.rede, form?.setor ?? "") : undefined;
+  const redes = redesDasLojas(lojas);
+  const cores = new Map(redes.map(({ nome, cor }) => [nome, cor]));
+  const lojasDoFiltro = lojas.filter((loja) => !redesSelecionadas.length || redesSelecionadas.includes(loja.rede.trim()));
+  const pedidosDoFiltro = dados.pedidos.map((pedido) => {
+    const loja = lojasPorId.get(pedido.lojaId);
+    const datas = datasDoPedido(pedido);
+    return { pedido, loja, datas, rede: loja?.rede.trim() ?? "", diarias: datas.length * (pedido.quantidadeDiaristas ?? 1) };
+  }).filter(({ pedido, rede }) =>
+    (!redesSelecionadas.length || redesSelecionadas.includes(rede)) &&
+    (!lojasSelecionadas.length || lojasSelecionadas.includes(pedido.lojaId)),
+  );
+  const nomesDasRedes = redesSelecionadas.length ? redesSelecionadas : redes.map(({ nome }) => nome);
+  const gruposPedidos = [...nomesDasRedes, ""].map((rede) => {
+    const itens = pedidosDoFiltro.filter((item) => item.rede === rede &&
+      (!pedidosSelecionados.length || pedidosSelecionados.includes(item.pedido.id)),
+    ).sort((a, b) => b.diarias - a.diarias);
+    return { rede, itens, diarias: itens.reduce((total, item) => total + item.diarias, 0) };
+  }).filter(({ itens }) => itens.length > 0);
+  const totalDiarias = gruposPedidos.reduce((total, grupo) => total + grupo.diarias, 0);
 
   useEffect(() => {
     if (tituloFormId) tituloForm.current?.focus();
@@ -175,9 +199,25 @@ export function Pedidos({ dados, setDados, notificar }: Props) {
     notificar(await copiarTexto(texto) ? "Pedido copiado" : "Não foi possível copiar o pedido.");
   }
 
+  async function copiarPedidos() {
+    const blocos = gruposPedidos.map(({ rede, itens, diarias }) => {
+      const nomeRede = rede || "Sem rede";
+      const linhas = itens.map(({ pedido, loja, datas, diarias }) => {
+        const setor = setorPadraoDoPedido(pedido.setor, setores) || pedido.setor;
+        const diarista = pedido.diaristaId && diaristasPorId.get(pedido.diaristaId);
+        const dias = datas.length ? datas.map(dataCurta).join(", ") : "Datas não informadas";
+        return `• ${[loja?.nome || "Loja não cadastrada", setor, horarioPedido(pedido), dias, rotuloDiarias(diarias), diarista ? diarista.nome : "Diarista a definir"].filter(Boolean).join(" · ")}`;
+      });
+      return [`🏪 *${nomeRede}*`, ...linhas, `📋 *Total ${nomeRede}: ${rotuloDiarias(diarias)}*`].join("\n");
+    });
+    const texto = [...blocos, `🧾 *Total de todas as redes: ${rotuloDiarias(totalDiarias)}*`].join("\n\n");
+    notificar(await copiarTexto(texto) ? "Pedidos copiados" : "Não foi possível copiar os pedidos.");
+  }
+
   function excluir(pedido: Pedido) {
     if (!window.confirm("Excluir este pedido? Essa ação não pode ser desfeita.")) return;
     setDados((atual) => ({ ...atual, pedidos: atual.pedidos.filter(({ id }) => id !== pedido.id) }));
+    setPedidosSelecionados((atuais) => atuais.filter((id) => id !== pedido.id));
     if (form?.id === pedido.id) setForm(null);
     notificar("Pedido excluído");
   }
@@ -280,19 +320,53 @@ export function Pedidos({ dados, setDados, notificar }: Props) {
           </form>
         )}
 
+        {dados.pedidos.length > 0 && (
+          <div className="pedidos-filtros" aria-label="Filtros de pedidos">
+            <FiltroMultiplo titulo="Redes" opcoes={redes.map(({ nome }) => ({ valor: nome, rotulo: nome }))} selecionados={redesSelecionadas} onChange={(selecionadas) => {
+              setRedesSelecionadas(selecionadas);
+              setLojasSelecionadas((ids) => ids.filter((id) => !selecionadas.length || selecionadas.includes(lojasPorId.get(id)?.rede.trim() ?? "")));
+              setPedidosSelecionados([]);
+            }} />
+            <FiltroMultiplo titulo="Lojas" opcoes={lojasDoFiltro.map((loja) => ({ valor: loja.id, rotulo: `${loja.rede} · ${loja.nome}` }))} selecionados={lojasSelecionadas} onChange={(ids) => {
+              setLojasSelecionadas(ids);
+              setPedidosSelecionados([]);
+            }} />
+            <FiltroMultiplo titulo="Pedidos" opcoes={pedidosDoFiltro.map(({ pedido, loja, datas }) => ({
+              valor: pedido.id,
+              rotulo: [loja?.rede, loja?.nome || "Loja não cadastrada", pedido.setor, datas[0] && dataCurta(datas[0]), pedido.horaInicio].filter(Boolean).join(" · "),
+            }))} selecionados={pedidosSelecionados} onChange={setPedidosSelecionados} />
+            <div className="financeiro-filtros-acoes">
+              <span className="financeiro-pendencias-total">Total exibido <strong>{rotuloDiarias(totalDiarias)}</strong></span>
+              {(redesSelecionadas.length > 0 || lojasSelecionadas.length > 0 || pedidosSelecionados.length > 0) && (
+                <button type="button" className="link" onClick={() => {
+                  setRedesSelecionadas([]);
+                  setLojasSelecionadas([]);
+                  setPedidosSelecionados([]);
+                }}>Limpar filtros</button>
+              )}
+              <button type="button" className="botao primario mini" onClick={copiarPedidos} disabled={gruposPedidos.length === 0}>Copiar pedidos</button>
+            </div>
+          </div>
+        )}
+
         {dados.pedidos.length === 0 ? (
           <p className="vazio">Nenhum pedido registrado.</p>
-        ) : (
+        ) : gruposPedidos.length === 0 ? (
+          <p className="vazio">Nenhum pedido com esses filtros.</p>
+        ) : gruposPedidos.map(({ rede, itens, diarias }) => (
+          <section className="financeiro-pendencias-rede" key={rede}>
+            <header className="financeiro-pendencias-subtotal" data-cor-rede={cores.get(rede)}>
+              <h3>{rede || "Sem rede"}</h3>
+              <span><strong>{rotuloDiarias(diarias)}</strong></span>
+            </header>
           <ul className="lista">
-            {dados.pedidos.map((pedido) => {
-              const loja = lojasPorId.get(pedido.lojaId);
+            {itens.map(({ pedido, loja, datas, diarias }) => {
               const diarista = pedido.diaristaId && diaristasPorId.get(pedido.diaristaId);
-              const datas = datasDoPedido(pedido);
               return (
                 <li key={pedido.id} className="linha pedido-linha">
                   <div className="linha-texto">
                     <strong>{loja ? `${loja.rede} · ${loja.nome}` : "Loja não cadastrada"}</strong>
-                    <span className="muted">{setorPadraoDoPedido(pedido.setor, setores) || pedido.setor} · {horarioPedido(pedido)} · {rotuloDiarias(datas.length * (pedido.quantidadeDiaristas ?? 1))}</span>
+                    <span className="muted">{setorPadraoDoPedido(pedido.setor, setores) || pedido.setor} · {horarioPedido(pedido)} · {rotuloDiarias(diarias)}</span>
                     {(pedido.quantidadeDiaristas ?? 1) > 1 && <span className="muted">{pedido.quantidadeDiaristas} diaristas por dia</span>}
                     <span className="muted">{datas.map(dataCurta).join(", ")}</span>
                     <span className="muted">{diarista ? diarista.nome : "Diarista a definir"}</span>
@@ -306,7 +380,8 @@ export function Pedidos({ dados, setDados, notificar }: Props) {
               );
             })}
           </ul>
-        )}
+          </section>
+        ))}
       </section>
     </section>
   );
