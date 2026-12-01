@@ -3,7 +3,7 @@ import { FORMA_PAGAMENTO } from "../../core/constants";
 import { alocarNasDiarias, aplicarAlocacoes, centavos } from "../../core/financeiro";
 import { dataCurta, lerValor, moeda, uid } from "../../core/format";
 import { calcularHoraFim, setoresDoPedido } from "../../core/operacao";
-import { interpretar, type Rascunho, type TipoRascunho } from "../../core/assistente";
+import { interpretar, interpretarPedidos, type Rascunho, type RascunhoPedido, type TipoRascunho } from "../../core/assistente";
 import type { Dados, Lancamento, Pedido, ReferenciaPagamento, SetDados } from "../../core/types";
 import { CalendarioPedido } from "../pedidos/CalendarioPedido";
 
@@ -36,11 +36,22 @@ function referenciaDoPagamento(rascunho: Extract<Rascunho, { tipo: "pagamento" }
   return { dias: rascunho.dias, lojaId: rascunho.lojaId || undefined, quantidade: rascunho.quantidade ? Number(rascunho.quantidade) : undefined };
 }
 
+function criarPedido(rascunho: RascunhoPedido, id: string): Pedido {
+  return {
+    id, lojaId: rascunho.lojaId, setor: rascunho.setor, datas: rascunho.datas,
+    inicio: rascunho.datas[0], fim: rascunho.datas[rascunho.datas.length - 1],
+    horaInicio: rascunho.inicioHora, horaFim: rascunho.fimHora || calcularHoraFim(rascunho.inicioHora),
+    quantidadeDiaristas: rascunho.quantidadeDiaristas,
+  };
+}
+
 export function Assistente({ dados, setDados, notificar }: Props) {
   const [texto, setTexto] = useState("");
   const [modo, setModo] = useState<TipoRascunho | "auto">("auto");
   const [mensagens, setMensagens] = useState<Mensagem[]>([]);
   const [rascunho, setRascunho] = useState<Rascunho | null>(null);
+  const [lote, setLote] = useState<RascunhoPedido[]>([]);
+  const [indiceEdicao, setIndiceEdicao] = useState<number | null>(null);
   const [editando, setEditando] = useState(false);
   const [erro, setErro] = useState("");
   const registroAtual = useRef("");
@@ -50,6 +61,10 @@ export function Assistente({ dados, setDados, notificar }: Props) {
   const loja = rascunho && lojas.find((item) => item.id === rascunho.lojaId);
   const diarista = rascunho?.tipo === "pagamento" && diaristas.find((item) => item.id === rascunho.diaristaId);
   const problema = rascunho ? problemaDoRascunho(rascunho, dados) : "";
+  const problemasDoLote = lote.map((pedido) => problemaDoRascunho(pedido, dados));
+  const totalVagas = lote.reduce((total, pedido) => total + pedido.quantidadeDiaristas, 0);
+  const totalDiarias = lote.reduce((total, pedido) => total + pedido.datas.length * pedido.quantidadeDiaristas, 0);
+  const emRevisao = Boolean(rascunho || lote.length);
   const alocacao = rascunho?.tipo === "pagamento" && !problema
     ? alocarNasDiarias(dados.lancamentos, rascunho.diaristaId, centavos(lerValor(rascunho.valor)), referenciaDoPagamento(rascunho))
     : null;
@@ -67,12 +82,19 @@ export function Assistente({ dados, setDados, notificar }: Props) {
   function enviar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
     const mensagem = texto.trim();
-    if (!mensagem || rascunho) return;
+    if (!mensagem || emRevisao) return;
+    const parecePedido = /nova solicita[cç][aã]o|(?:fun[cç][aã]o|hor[aá]rio|per[ií]odo)\*?\s*:/i.test(mensagem);
     const tipo = modo === "auto"
-      ? /\b(pagamento|paguei|pago\s+em)\b|\b\d+[,.]\d{2}\b/i.test(mensagem) ? "pagamento" : "pedido"
+      ? !parecePedido && /\b(pagamento|paguei|pago\s+em)\b|\b\d+[,.]\d{2}\b/i.test(mensagem) ? "pagamento" : "pedido"
       : modo;
     adicionarMensagem("você", mensagem);
-    setRascunho(interpretar(mensagem, tipo, dados));
+    if (tipo === "pedido") {
+      const pedidos = interpretarPedidos(mensagem, dados);
+      if (pedidos.length > 1) setLote(pedidos);
+      else setRascunho(pedidos[0] ?? interpretar(mensagem, tipo, dados));
+    } else {
+      setRascunho(interpretar(mensagem, tipo, dados));
+    }
     registroAtual.current = uid();
     setTexto("");
     setErro("");
@@ -84,12 +106,7 @@ export function Assistente({ dados, setDados, notificar }: Props) {
     if (!rascunho || editando || problema || !id) return;
     registroAtual.current = "";
     if (rascunho.tipo === "pedido") {
-      const pedido: Pedido = {
-        id, lojaId: rascunho.lojaId, setor: rascunho.setor, datas: rascunho.datas,
-        inicio: rascunho.datas[0], fim: rascunho.datas[rascunho.datas.length - 1],
-        horaInicio: rascunho.inicioHora, horaFim: rascunho.fimHora || calcularHoraFim(rascunho.inicioHora),
-        quantidadeDiaristas: rascunho.quantidadeDiaristas,
-      };
+      const pedido = criarPedido(rascunho, id);
       setDados((atual) => ({ ...atual, pedidos: [pedido, ...atual.pedidos] }));
       adicionarMensagem("assistente", "Pedido registrado. Você pode conferir na aba Pedidos.");
       notificar("Pedido registrado");
@@ -111,14 +128,31 @@ export function Assistente({ dados, setDados, notificar }: Props) {
     setRascunho(null);
   }
 
+  function confirmarLote() {
+    const id = registroAtual.current;
+    if (!id || !lote.length || rascunho || problemasDoLote.some(Boolean)) return;
+    registroAtual.current = "";
+    const pedidos = lote.map((pedido, indice) => criarPedido(pedido, `${id}-${indice + 1}`));
+    setDados((atual) => ({ ...atual, pedidos: [...pedidos, ...atual.pedidos] }));
+    adicionarMensagem("assistente", `${pedidos.length} pedidos registrados. Você pode conferir na aba Pedidos.`);
+    notificar(`${pedidos.length} pedidos registrados`);
+    setLote([]);
+  }
+
   function revisar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
     setErro(problema);
-    if (!problema) setEditando(false);
+    if (problema) return;
+    setEditando(false);
+    if (indiceEdicao !== null && rascunho?.tipo === "pedido") {
+      setLote((atual) => atual.map((pedido, indice) => indice === indiceEdicao ? rascunho : pedido));
+      setIndiceEdicao(null);
+      setRascunho(null);
+    }
   }
 
   const atualizar = (valor: Rascunho) => { setRascunho(valor); setErro(""); };
-  const lojaTexto = loja ? `${loja.rede} · ${loja.nome}` : "A definir";
+  const lojaTexto = loja ? `${loja.rede} · ${loja.nome}` : rascunho?.tipo === "pedido" ? rascunho.lojaInformada || "A definir" : "A definir";
 
   return (
     <section>
@@ -127,7 +161,7 @@ export function Assistente({ dados, setDados, notificar }: Props) {
         <p className="muted">Descreva um pedido ou pagamento e revise o rascunho antes de registrar.</p>
       </header>
       <section className="painel rise assistente-painel" aria-label="Conversa do assistente">
-        {!mensagens.length && <p className="assistente-balao">Pode colar a mensagem do pedido ou digitar o nome e o valor do pagamento. Envie um registro por vez.</p>}
+        {!mensagens.length && <p className="assistente-balao">Cole uma solicitação com uma ou várias lojas ou digite o nome e o valor de um pagamento.</p>}
         {mensagens.length > 0 && (
           <ol className="assistente-conversa" aria-label="Mensagens desta conversa">
             {mensagens.map((m) => (
@@ -137,6 +171,36 @@ export function Assistente({ dados, setDados, notificar }: Props) {
               </li>
             ))}
           </ol>
+        )}
+        {lote.length > 0 && !rascunho && (
+          <section className="assistente-rascunho" aria-label="Pedidos para revisão">
+            <h2>{lote.length} pedidos para revisão</h2>
+            <p>{totalVagas} vagas · {rotuloDias(totalDiarias)}</p>
+            <ol className="lista">
+              {lote.map((pedido, indice) => {
+                const unidade = lojas.find((item) => item.id === pedido.lojaId);
+                return (
+                  <li className="linha" key={indice}>
+                    <div className="linha-texto">
+                      <strong>{unidade ? `${unidade.rede} · ${unidade.nome}` : pedido.lojaInformada || "Loja a definir"}</strong>
+                      <span>{pedido.setor || pedido.funcaoInformada || "Função a definir"} · {pedido.quantidadeDiaristas} {pedido.quantidadeDiaristas === 1 ? "vaga" : "vagas"}</span>
+                      <span className="muted">{pedido.inicioHora && `${pedido.inicioHora} às ${pedido.fimHora || calcularHoraFim(pedido.inicioHora)} · `}{pedido.datas.map(dataCurta).join(", ")}</span>
+                      {problemasDoLote[indice] && <span className="aviso-texto">{problemasDoLote[indice]}</span>}
+                    </div>
+                    <button type="button" className="link" onClick={() => {
+                      setIndiceEdicao(indice);
+                      setRascunho(pedido);
+                      setEditando(true);
+                    }}>Editar</button>
+                  </li>
+                );
+              })}
+            </ol>
+            <div className="pedido-botoes">
+              <button type="button" className="botao secundario" onClick={() => { setLote([]); registroAtual.current = ""; }}>Descartar</button>
+              <button type="button" className="botao primario" onClick={confirmarLote} disabled={problemasDoLote.some(Boolean)}>Confirmar e salvar pedidos</button>
+            </div>
+          </section>
         )}
         {rascunho && (
           <section className="assistente-rascunho" aria-label="Rascunho para revisão">
@@ -183,7 +247,15 @@ export function Assistente({ dados, setDados, notificar }: Props) {
                   </>
                 )}
                 {erro && <p role="alert" className="aviso-texto">{erro}</p>}
-                <div className="pedido-botoes"><button type="submit" className="botao primario">Revisar novamente</button></div>
+                <div className="pedido-botoes">
+                  {indiceEdicao !== null && <button type="button" className="botao secundario" onClick={() => {
+                    setIndiceEdicao(null);
+                    setRascunho(null);
+                    setEditando(false);
+                    setErro("");
+                  }}>Voltar ao lote</button>}
+                  <button type="submit" className="botao primario">Revisar novamente</button>
+                </div>
               </form>
             ) : (
               <>
@@ -192,7 +264,7 @@ export function Assistente({ dados, setDados, notificar }: Props) {
                   <dt>Loja</dt><dd>{lojaTexto}</dd>
                   {rascunho.tipo === "pedido" ? (
                     <>
-                      <dt>Setor</dt><dd>{rascunho.setor || "A definir"}</dd>
+                      <dt>Setor</dt><dd>{rascunho.setor || rascunho.funcaoInformada || "A definir"}</dd>
                       <dt>Horário</dt><dd>{rascunho.inicioHora ? `${rascunho.inicioHora} às ${rascunho.fimHora || calcularHoraFim(rascunho.inicioHora)}` : "A definir"}</dd>
                       <dt>Diaristas</dt><dd>{rascunho.quantidadeDiaristas} por dia · a definir</dd>
                       <dt>Datas</dt><dd>{rascunho.datas.length ? rascunho.datas.map(dataCurta).join(", ") : "A definir"}</dd>
@@ -223,15 +295,15 @@ export function Assistente({ dados, setDados, notificar }: Props) {
         <form className="assistente-compor" onSubmit={enviar}>
           <label className="campo">
             <span>Tipo de registro</span>
-            <select value={modo} onChange={(e) => setModo(e.target.value as typeof modo)} disabled={!!rascunho}>
+            <select value={modo} onChange={(e) => setModo(e.target.value as typeof modo)} disabled={emRevisao}>
               <option value="auto">Detectar automaticamente</option><option value="pedido">Pedido de diária</option><option value="pagamento">Pagamento a diarista</option>
             </select>
           </label>
           <label className="campo">
             <span>Mensagem</span>
-            <textarea value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={4000} placeholder="Digite ou cole a solicitação..." disabled={!!rascunho} />
+            <textarea value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={4000} placeholder="Digite ou cole a solicitação..." disabled={emRevisao} />
           </label>
-          <button type="submit" className="botao primario" disabled={!texto.trim() || !!rascunho}>Enviar mensagem</button>
+          <button type="submit" className="botao primario" disabled={!texto.trim() || emRevisao}>Enviar mensagem</button>
         </form>
       </section>
     </section>

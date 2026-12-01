@@ -11,6 +11,8 @@ export type RascunhoPedido = {
   datas: string[];
   quantidadeDiaristas: number;
   diasInformados?: number;
+  lojaInformada?: string;
+  funcaoInformada?: string;
 };
 export type RascunhoPagamento = {
   tipo: "pagamento";
@@ -74,12 +76,13 @@ function lojaEncontrada(texto: string, lojas: Loja[]) {
 }
 
 function buscarSetor(texto: string, dados: Dados) {
-  const chaves = textoChave(texto).replace(/\brepositores\b/g, "repositor").replace(/\bbalconistas\b/g, "balconista");
+  const simplificar = (nome: string) => textoChave(nome).replace(/\b(?:de|do|da)\s+/g, "");
+  const chaves = simplificar(texto).replace(/\brepositores\b/g, "repositor").replace(/\bbalconistas\b/g, "balconista");
   const setor = [...setoresDoPedido(dados.setoresPedidosExtras)]
     .sort((a, b) => b.length - a.length)
-    .find((nome) => contem(chaves, textoChave(nome)) ||
+    .find((nome) => contem(chaves, simplificar(nome)) ||
       (nome === "Hortifruti (FLV)" && /\b(flv|hortifruti|horti fruti)\b/.test(chaves)) ||
-      (nome.startsWith("Balconista de ") && contem(chaves, textoChave(nome.replace("Balconista", "Balcão")))));
+      (nome.startsWith("Balconista de ") && contem(chaves, simplificar(nome.replace("Balconista", "Balcão")))));
   return setor ?? "";
 }
 
@@ -94,8 +97,46 @@ function lerHorario(texto: string) {
 
 const DATA_LIVRE = "\\d{1,2}(?:\\s*\\/\\s*\\d{1,2}(?:\\s*\\/\\s*\\d{2,4})?)?";
 
+const limparMensagem = (texto: string) => texto.replace(/\*/g, "").replace(/^[^\p{L}\p{N}\r\n]+(?=\p{L})/gmu, "");
+
+export function interpretarPedidos(texto: string, dados: Dados, hoje = hojeAssistente()): RascunhoPedido[] {
+  const limpo = limparMensagem(texto);
+  const camposLoja = [...limpo.matchAll(/^[ \t]*loja[ \t]*:[ \t]*([^\r\n]*)/gimu)];
+  const blocos = camposLoja.length < 2 ? [limpo] : camposLoja.map((campo, indice) => {
+    // A rede pode estar imediatamente antes da loja, como no texto copiado em Pedidos.
+    const inicioBloco = (posicao: number) => {
+      const anterior = limpo.slice(0, posicao).match(/(?:^|\n)[ \t]*rede[ \t]*:[^\r\n]*\r?\n[ \t]*$/iu);
+      return anterior?.index ?? posicao;
+    };
+    const inicio = inicioBloco(campo.index);
+    const proximo = camposLoja[indice + 1];
+    return limpo.slice(inicio, proximo ? inicioBloco(proximo.index) : undefined);
+  });
+
+  return blocos.flatMap((bloco) => {
+    const base = interpretar(bloco, "pedido", dados, hoje);
+    if (base.tipo !== "pedido") return [];
+    const lojaInformada = bloco.match(/^[ \t]*loja[ \t]*:[ \t]*(.+)$/imu)?.[1].trim();
+    const funcao = bloco.match(/^[ \t]*fun(?:ção|cao|ções|coes)[ \t]*:[ \t]*([^\r\n]*)\r?\n?([\s\S]*)/imu);
+    if (!funcao) return [{ ...base, lojaInformada }];
+    const corpo = funcao[2].split(/^[ \t]*(?:loja|rede|setor|hor[aá]rio|dias?|datas?|data de in[ií]cio|quantidade de dias|per[ií]odo|endere[cç]o)\s*:/imu)[0];
+    const linhas = [funcao[1], ...corpo.split(/\r?\n/)].map((linha) => linha.trim()).filter((linha) => /^[\p{L}\p{N}]/u.test(linha));
+    if (linhas.length === 0) return [{ ...base, lojaInformada }];
+    return linhas.map((linha) => {
+      const vagas = linha.match(/(?:[-–—(]\s*)?(\d{1,3})\s+vagas?\)?\s*$/i);
+      const quantidadeInicial = linha.match(/^(\d{1,3})\s+(?=\p{L})/u)?.[1];
+      const funcaoInformada = vagas ? linha.slice(0, vagas.index).trim() : linha;
+      return {
+        ...base, lojaInformada, funcaoInformada,
+        setor: buscarSetor(funcaoInformada, dados),
+        quantidadeDiaristas: Number(vagas?.[1] ?? quantidadeInicial ?? (linhas.length === 1 ? base.quantidadeDiaristas : 1)),
+      };
+    });
+  });
+}
+
 export function interpretar(texto: string, tipo: TipoRascunho, dados: Dados, hoje = hojeAssistente()): Rascunho {
-  const normal = chaveOperacao(texto).replace(/\*/g, "");
+  const normal = chaveOperacao(limparMensagem(texto));
   const referencia = new Date(hoje + "T00:00:00Z");
   const lojaId = lojaEncontrada(texto, dados.lojas);
   if (tipo === "pedido") {
@@ -103,7 +144,8 @@ export function interpretar(texto: string, tipo: TipoRascunho, dados: Dados, hoj
     const diasDeclarados = normal.match(/\bquantidade\s+de\s+dias\s*:\s*(\d{1,3})\b/)?.[1];
     const duracao = inicioComDuracao?.[2] ?? normal.match(/(?<![\d/:h])(\d{1,3})[ \t]+dias\b/)?.[1];
     const diasInformados = diasDeclarados || duracao ? Number(diasDeclarados ?? duracao) : undefined;
-    const periodo = inicioComDuracao ? null : normal.match(new RegExp("(?<![\\d/:])(" + DATA_LIVRE + ")\\s*(?:ate\\s+(?:o\\s+)?(?:dia\\s+)?|a\\s+|[-–]\\s*)(" + DATA_LIVRE + ")(?![\\d/:]|\\s*[:h]\\d|\\s+dias\\b)"));
+    const periodoInformado = normal.match(/^periodo[ \t]*:[ \t]*(.+)$/m)?.[1];
+    const periodo = inicioComDuracao && !periodoInformado ? null : (periodoInformado ?? normal).match(new RegExp("(?<![\\d/:])(" + DATA_LIVRE + ")\\s*(?:ate\\s+(?:o\\s+)?(?:dia\\s+)?|a\\s+|[-–]\\s*)(" + DATA_LIVRE + ")(?![\\d/:]|\\s*[:h]\\d|\\s+dias\\b)"));
     const inicioUnico = inicioComDuracao ??
       normal.match(new RegExp("(?:data(?:\\s+de)?\\s+inicio|dias?|inicio)\\s*:?\\s*(" + DATA_LIVRE + ")\\b"));
     const inicio = (periodo || inicioUnico) && lerData((periodo?.[1] ?? inicioUnico?.[1] ?? "").replace(/\s/g, ""), referencia);
@@ -112,7 +154,15 @@ export function interpretar(texto: string, tipo: TipoRascunho, dados: Dados, hoj
       : new Date(inicio.getTime() + ((duracao ? Number(duracao) : diasInformados ?? 1) - 1) * 86_400_000));
     const [inicioHora = "", fimHora = ""] = lerHorario(normal);
     const pessoas = normal.match(/(?:funcao\s*:\s*)\b(\d{1,2})\s+[a-z]|\b(\d{1,2})\s+(?:diaristas?|repositores|balconistas)\b/);
-    return { tipo, lojaId, setor: buscarSetor(texto, dados), inicioHora, fimHora, datas: inicio && fim ? diasDoPeriodo(inicio, fim) : [], quantidadeDiaristas: Number(pessoas?.[1] ?? pessoas?.[2] ?? 1), diasInformados };
+    const diasNoCampo = normal.match(/^dias[ \t]*:[ \t]*(.+)$/m)?.[1];
+    const diasSeparados = diasNoCampo?.split(/\s*(?:[,;]|\be\b)\s*/);
+    const datasAvulsas = diasSeparados && diasSeparados.length > 1 && diasSeparados.every((dia) => /^\d{1,2}\/\d{1,2}(?:\/\d{2,4})?$/.test(dia))
+      ? diasSeparados.map((dia) => lerData(dia, referencia))
+      : null;
+    const datas = datasAvulsas
+      ? datasAvulsas.every((dia): dia is Date => dia !== null) ? [...new Set(datasAvulsas.map(iso))].sort() : []
+      : inicio && fim ? diasDoPeriodo(inicio, fim) : [];
+    return { tipo, lojaId, setor: buscarSetor(texto, dados), inicioHora, fimHora, datas, quantidadeDiaristas: Number(pessoas?.[1] ?? pessoas?.[2] ?? 1), diasInformados };
   }
   const valor = normal.match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})+,\d{2}|\d+[,.]\d{2})(?!\d)/)?.[1] ??
     normal.match(/(?:\br\$\s*|\bvalor\s*:\s*|-\s*)(\d+)(?![\d/])/)?.[1] ?? "";
