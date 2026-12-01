@@ -183,6 +183,7 @@ export function Assistente({ dados, setDados, notificar }: Props) {
                   <li className="linha" key={indice}>
                     <div className="linha-texto">
                       <strong>{unidade ? `${unidade.rede} · ${unidade.nome}` : pedido.lojaInformada || "Loja a definir"}</strong>
+                      {unidade?.endereco && <span className="muted">{unidade.endereco}</span>}
                       <span>{pedido.setor || pedido.funcaoInformada || "Função a definir"} · {pedido.quantidadeDiaristas} {pedido.quantidadeDiaristas === 1 ? "vaga" : "vagas"}</span>
                       <span className="muted">{pedido.inicioHora && `${pedido.inicioHora} às ${pedido.fimHora || calcularHoraFim(pedido.inicioHora)} · `}{pedido.datas.map(dataCurta).join(", ")}</span>
                       {problemasDoLote[indice] && <span className="aviso-texto">{problemasDoLote[indice]}</span>}
@@ -262,6 +263,7 @@ export function Assistente({ dados, setDados, notificar }: Props) {
                 <p>Confira se entendi corretamente.</p>
                 <dl className="assistente-dados">
                   <dt>Loja</dt><dd>{lojaTexto}</dd>
+                  {rascunho.tipo === "pedido" && loja?.endereco && <><dt>Endereço</dt><dd>{loja.endereco}</dd></>}
                   {rascunho.tipo === "pedido" ? (
                     <>
                       <dt>Setor</dt><dd>{rascunho.setor || rascunho.funcaoInformada || "A definir"}</dd>

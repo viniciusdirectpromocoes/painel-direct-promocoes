@@ -99,6 +99,34 @@ const DATA_LIVRE = "\\d{1,2}(?:\\s*\\/\\s*\\d{1,2}(?:\\s*\\/\\s*\\d{2,4})?)?";
 
 const limparMensagem = (texto: string) => texto.replace(/\*/g, "").replace(/^[^\p{L}\p{N}\r\n]+(?=\p{L})/gmu, "");
 
+function lojaDoPedido(bloco: string, lojaInformada: string | undefined, lojas: Loja[]) {
+  if (!lojaInformada) return lojaEncontrada(bloco, lojas);
+  const redeInformada = bloco.match(/^[ \t]*rede[ \t]*:[ \t]*(.+)$/imu)?.[1].trim();
+  const nome = textoChave(lojaInformada).replace(/^loja\s+/, "");
+  const elegiveis = redeInformada
+    ? lojas.filter((loja) => textoChave(loja.rede) === textoChave(redeInformada))
+    : lojas;
+  const exatas = elegiveis.filter((loja) => {
+    const nomeCadastrado = textoChave(loja.nome).replace(/^loja\s+/, "");
+    return nome === nomeCadastrado || nome === `${textoChave(loja.rede)} ${nomeCadastrado}`;
+  });
+  if (exatas.length) return lojaEncontrada(bloco, exatas) || (exatas.length === 1 ? exatas[0].id : "");
+
+  const unidadesVariedades = elegiveis.filter((loja) => {
+    if (textoChave(loja.rede) !== "variedades") return false;
+    const nomeCadastrado = textoChave(loja.nome);
+    if (nome === "metropolitano") return nomeCadastrado === "conjunto metropolitano";
+    if (nome === "metropole") return nomeCadastrado === "nova metropole";
+    if (nome === "planalto" || nome === "planalto caucaia") {
+      return /\b(?:24|vinte e quatro) de janeiro 215\b/.test(textoChave(loja.endereco));
+    }
+    return false;
+  });
+  if (unidadesVariedades.length) return unidadesVariedades.length === 1 ? unidadesVariedades[0].id : "";
+  const abreviadas = elegiveis.filter((loja) => contem(textoChave(loja.nome), nome));
+  return lojaEncontrada(bloco, abreviadas);
+}
+
 export function interpretarPedidos(texto: string, dados: Dados, hoje = hojeAssistente()): RascunhoPedido[] {
   const limpo = limparMensagem(texto);
   const camposLoja = [...limpo.matchAll(/^[ \t]*loja[ \t]*:[ \t]*([^\r\n]*)/gimu)];
@@ -117,17 +145,18 @@ export function interpretarPedidos(texto: string, dados: Dados, hoje = hojeAssis
     const base = interpretar(bloco, "pedido", dados, hoje);
     if (base.tipo !== "pedido") return [];
     const lojaInformada = bloco.match(/^[ \t]*loja[ \t]*:[ \t]*(.+)$/imu)?.[1].trim();
+    const lojaId = lojaDoPedido(bloco, lojaInformada, dados.lojas);
     const funcao = bloco.match(/^[ \t]*fun(?:ção|cao|ções|coes)[ \t]*:[ \t]*([^\r\n]*)\r?\n?([\s\S]*)/imu);
-    if (!funcao) return [{ ...base, lojaInformada }];
+    if (!funcao) return [{ ...base, lojaId, lojaInformada }];
     const corpo = funcao[2].split(/^[ \t]*(?:loja|rede|setor|hor[aá]rio|dias?|datas?|data de in[ií]cio|quantidade de dias|per[ií]odo|endere[cç]o)\s*:/imu)[0];
     const linhas = [funcao[1], ...corpo.split(/\r?\n/)].map((linha) => linha.trim()).filter((linha) => /^[\p{L}\p{N}]/u.test(linha));
-    if (linhas.length === 0) return [{ ...base, lojaInformada }];
+    if (linhas.length === 0) return [{ ...base, lojaId, lojaInformada }];
     return linhas.map((linha) => {
       const vagas = linha.match(/(?:[-–—(]\s*)?(\d{1,3})\s+vagas?\)?\s*$/i);
       const quantidadeInicial = linha.match(/^(\d{1,3})\s+(?=\p{L})/u)?.[1];
       const funcaoInformada = vagas ? linha.slice(0, vagas.index).trim() : linha;
       return {
-        ...base, lojaInformada, funcaoInformada,
+        ...base, lojaId, lojaInformada, funcaoInformada,
         setor: buscarSetor(funcaoInformada, dados),
         quantidadeDiaristas: Number(vagas?.[1] ?? quantidadeInicial ?? (linhas.length === 1 ? base.quantidadeDiaristas : 1)),
       };
