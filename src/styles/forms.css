@@ -1102,3 +1102,14 @@ aside.side .nav-marca svg { width: 18px; height: 18px; }
 @media (max-width: 760px) {
   .disp-linha-4 { grid-template-columns: 1fr 1fr; }
 }
+.autocadastro-pagina { width: min(100%, 760px); margin: 0 auto; padding: 16px; }
+.autocadastro-pagina .painel { min-width: 0; }
+.autocadastro-pagina h1 { font-size: clamp(23px, 5vw, 32px); }
+.autocadastro-acoes { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.autocadastro-link { flex: 1 1 240px; min-width: 0; }
+.autocadastro-dados { padding: 8px 10px; }
+.autocadastro-revisar { padding: 5px 8px; justify-self: start; }
+@media (max-width: 460px) {
+  .autocadastro-pagina .segmento { grid-template-columns: 1fr; }
+  .autocadastro-pagina input, .autocadastro-pagina select { font-size: 16px; }
+}

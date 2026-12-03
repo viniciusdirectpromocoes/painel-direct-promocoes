@@ -1,68 +1,25 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import type { Dados, Diarista, Regiao, SetDados, Turno } from "../../core/types";
+import type { Dados, Diarista, SetDados } from "../../core/types";
 import { upsert } from "../../core/store";
 import { uid } from "../../core/format";
 import { copiarTexto } from "../../core/clipboard";
-import { CIDADE_PADRAO, SETORES, TRANSPORTES, TURNOS, UF_PADRAO, UFS } from "../../core/constants";
-import { cepValido, cpfValido, formataCep, formataCpf, formataTelefone, telefoneNacional, telefoneValido } from "../../core/mascaras";
-import { buscarCep } from "../../core/cep";
+import { SETORES } from "../../core/constants";
+import { formataCpf, formataTelefone, telefoneNacional, telefoneValido } from "../../core/mascaras";
 import { disponivel, resumoDisponibilidade, resumoLocomocao, statusDiarista } from "../../core/regras";
 import { AnimatedNumber } from "../../components/AnimatedNumber";
-import { Chips } from "../../components/Chips";
+import { CamposDiarista, novoFormularioDiarista, validarDiarista, type Form } from "./CamposDiarista";
+import { ConvitesAutocadastro } from "./ConvitesAutocadastro";
 import "../../styles/forms.css";
 
 type Props = { dados: Dados; setDados: SetDados; notificar: (t: string) => void };
 
-type Form = Omit<Diarista, "id" | "criadoEm">;
-
-const SITUACOES_TRABALHO: { valor: boolean; rotulo: string }[] = [
-  { valor: true, rotulo: "Está trabalhando" },
-  { valor: false, rotulo: "Está desempregado" },
-];
-
-const REGIOES: { valor: Regiao; rotulo: string }[] = [
-  { valor: "qualquer", rotulo: "Qualquer região" },
-  { valor: "proximo", rotulo: "Só perto do meu endereço" },
-];
-
-const vazio = (): Form => ({
-  nome: "",
-  cpf: "",
-  dataNascimento: "",
-  telefone: "",
-  cep: "",
-  logradouro: "",
-  numero: "",
-  bairro: "",
-  cidade: CIDADE_PADRAO,
-  uf: UF_PADRAO,
-  setores: [],
-  trabalhando: false,
-  empresaAtual: "",
-  bloqueada: false,
-  turnos: [],
-  transportes: [],
-  regiao: "qualquer",
-});
-
-function validar(f: Form): string {
-  if (!f.nome.trim()) return "Informe o nome completo.";
-  if (!cpfValido(f.cpf)) return "CPF inválido. Confira os 11 números.";
-  if (!telefoneValido(f.telefone)) return "Telefone inválido. Use DDD + número.";
-  if (!cepValido(f.cep)) return "Informe um CEP com 8 números.";
-  if (!f.numero.trim()) return "Informe o número da casa.";
-  if (f.trabalhando && !f.empresaAtual.trim()) return "Informe em qual empresa ela trabalha hoje.";
-  return "";
-}
-
 export function Diaristas({ dados, setDados, notificar }: Props) {
-  const [form, setForm] = useState<Form>(vazio);
+  const [form, setForm] = useState<Form>(novoFormularioDiarista);
   const [editandoId, setEditandoId] = useState<string | null>(null);
   const [formAberto, setFormAberto] = useState(false);
   const [erro, setErro] = useState("");
   const [busca, setBusca] = useState("");
-  const [buscandoCep, setBuscandoCep] = useState(false);
-  const [cepAviso, setCepAviso] = useState("");
+  const [mostrarConvites, setMostrarConvites] = useState(false);
   const [novoSetor, setNovoSetor] = useState<string | null>(null);
 
   const todosSetores = useMemo(() => [...SETORES, ...dados.setoresExtras], [dados.setoresExtras]);
@@ -93,43 +50,6 @@ export function Diaristas({ dados, setDados, notificar }: Props) {
     return () => window.removeEventListener("keydown", aoTeclar);
   }, [formAberto]);
 
-  // CEP automático: ao digitar 8 números, preenche bairro, rua, cidade e UF.
-  useEffect(() => {
-    if (!cepValido(form.cep)) return;
-    let ativo = true;
-    setBuscandoCep(true);
-    setCepAviso("");
-    buscarCep(form.cep)
-      .then((end) => {
-        if (!ativo) return;
-        if (!end) {
-          setCepAviso("CEP não encontrado. Preencha o endereço manualmente.");
-          return;
-        }
-        setForm((f) => ({ ...f, logradouro: end.logradouro, bairro: end.bairro, cidade: end.cidade, uf: end.uf }));
-      })
-      .catch(() => {
-        if (ativo) setCepAviso("Sem conexão para buscar o CEP. Preencha o endereço manualmente.");
-      })
-      .finally(() => {
-        if (ativo) setBuscandoCep(false);
-      });
-    return () => {
-      ativo = false;
-    };
-  }, [form.cep]);
-
-  function atualizar<K extends keyof Form>(campo: K, valor: Form[K]) {
-    setForm((f) => ({ ...f, [campo]: valor }));
-  }
-
-  function alternarTurno(turno: Turno) {
-    setForm((f) => ({
-      ...f,
-      turnos: f.turnos.includes(turno) ? f.turnos.filter((t) => t !== turno) : [...f.turnos, turno],
-    }));
-  }
-
   function adicionarSetor() {
     const nome = (novoSetor ?? "").trim();
     if (!nome) return;
@@ -145,9 +65,8 @@ export function Diaristas({ dados, setDados, notificar }: Props) {
 
   function abrirCadastro() {
     setEditandoId(null);
-    setForm(vazio());
+    setForm(novoFormularioDiarista());
     setErro("");
-    setCepAviso("");
     setNovoSetor(null);
     setFormAberto(true);
   }
@@ -155,15 +74,14 @@ export function Diaristas({ dados, setDados, notificar }: Props) {
   function fecharForm() {
     setFormAberto(false);
     setEditandoId(null);
-    setForm(vazio());
+    setForm(novoFormularioDiarista());
     setErro("");
-    setCepAviso("");
     setNovoSetor(null);
   }
 
   function salvar(e: FormEvent) {
     e.preventDefault();
-    const problema = validar(form);
+    const problema = validarDiarista(form);
     if (problema) {
       setErro(problema);
       return;
@@ -185,7 +103,6 @@ export function Diaristas({ dados, setDados, notificar }: Props) {
   function editar(d: Diarista) {
     setEditandoId(d.id);
     setErro("");
-    setCepAviso("");
     setNovoSetor(null);
     const { id: _id, criadoEm: _criado, ...resto } = d;
     void _id;
@@ -245,10 +162,12 @@ export function Diaristas({ dados, setDados, notificar }: Props) {
       <section className="painel rise" style={{ animationDelay: "120ms" }}>
         <div className="painel-topo">
           <h2>Lista ({total})</h2>
-          <button type="button" className="botao primario mini" onClick={abrirCadastro}>
-            + Cadastrar
-          </button>
+          <div className="autocadastro-acoes">
+            <button type="button" className="botao secundario mini" aria-expanded={mostrarConvites} onClick={() => setMostrarConvites(!mostrarConvites)}>Convites de autocadastro</button>
+            <button type="button" className="botao primario mini" onClick={abrirCadastro}>+ Cadastrar</button>
+          </div>
         </div>
+        {mostrarConvites && <ConvitesAutocadastro notificar={notificar} />}
         <input
           className="busca"
           type="search"
@@ -366,72 +285,8 @@ export function Diaristas({ dados, setDados, notificar }: Props) {
             </div>
 
             <form className="form" onSubmit={salvar} noValidate>
-              <fieldset className="secao">
-                <legend>Dados pessoais</legend>
-                <label className="campo">
-                  <span>Nome completo *</span>
-                  <input value={form.nome} onChange={(e) => atualizar("nome", e.target.value)} autoComplete="off" />
-                </label>
-                <div className="grade-3">
-                  <label className="campo">
-                    <span>CPF *</span>
-                    <input inputMode="numeric" value={form.cpf} onChange={(e) => atualizar("cpf", formataCpf(e.target.value))} placeholder="000.000.000-00" />
-                  </label>
-                  <label className="campo">
-                    <span>Data de nascimento</span>
-                    <input type="date" value={form.dataNascimento} onChange={(e) => atualizar("dataNascimento", e.target.value)} />
-                  </label>
-                  <label className="campo">
-                    <span>Telefone *</span>
-                    <input inputMode="tel" value={form.telefone} onChange={(e) => atualizar("telefone", formataTelefone(e.target.value))} placeholder="(85) 90000-0000" />
-                  </label>
-                </div>
-              </fieldset>
-
-              <fieldset className="secao">
-                <legend>Endereço</legend>
-                <div className="grade-3">
-                  <label className="campo">
-                    <span>CEP *</span>
-                    <input inputMode="numeric" value={form.cep} onChange={(e) => atualizar("cep", formataCep(e.target.value))} placeholder="00000-000" />
-                  </label>
-                  <label className="campo">
-                    <span>Bairro</span>
-                    <input value={form.bairro} onChange={(e) => atualizar("bairro", e.target.value)} />
-                  </label>
-                  <label className="campo">
-                    <span>Número da casa *</span>
-                    <input
-                      inputMode="numeric"
-                      value={form.numero}
-                      onChange={(e) => atualizar("numero", e.target.value)}
-                      placeholder="Ex.: 123"
-                      aria-invalid={!!erro && !form.numero.trim()}
-                    />
-                  </label>
-                  <label className="campo span-3">
-                    <span>Rua</span>
-                    <input value={form.logradouro} onChange={(e) => atualizar("logradouro", e.target.value)} />
-                  </label>
-                  <label className="campo span-2">
-                    <span>Cidade</span>
-                    <input value={form.cidade} onChange={(e) => atualizar("cidade", e.target.value)} />
-                  </label>
-                  <label className="campo">
-                    <span>UF</span>
-                    <select value={form.uf} onChange={(e) => atualizar("uf", e.target.value)}>
-                      {UFS.map((u) => (
-                        <option key={u}>{u}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-                {buscandoCep && <p className="ajuda">Buscando endereço pelo CEP…</p>}
-                {cepAviso && <p className="ajuda aviso-texto">{cepAviso}</p>}
-              </fieldset>
-
-              <fieldset className="secao">
-                <legend>Experiência</legend>
+              <CamposDiarista form={form} setForm={setForm} erro={erro} todosSetores={todosSetores} acoesDeSetor={
+                <>
                 <div className="linha-topo">
                   <span className="rotulo">Em quais setores ela tem experiência</span>
                   <button
@@ -443,7 +298,6 @@ export function Diaristas({ dados, setDados, notificar }: Props) {
                     +
                   </button>
                 </div>
-                <Chips rotulo="Setores com experiência" opcoes={todosSetores} valor={form.setores} onChange={(v) => atualizar("setores", v)} />
                 {novoSetor !== null && (
                   <div className="dia-adicionar">
                     <input
@@ -461,77 +315,8 @@ export function Diaristas({ dados, setDados, notificar }: Props) {
                     </button>
                   </div>
                 )}
-              </fieldset>
-
-              <fieldset className="secao">
-                <legend>Trabalho atual e situação</legend>
-                <div className="segmento" role="radiogroup" aria-label="Situação atual">
-                  {SITUACOES_TRABALHO.map((o) => (
-                    <button
-                      key={o.rotulo}
-                      type="button"
-                      role="radio"
-                      aria-checked={form.trabalhando === o.valor}
-                      className={`segmento-btn ${form.trabalhando === o.valor ? "ativo entrada" : ""}`}
-                      onClick={() => atualizar("trabalhando", o.valor)}
-                    >
-                      {o.rotulo}
-                    </button>
-                  ))}
-                </div>
-                {form.trabalhando && (
-                  <label className="campo">
-                    <span>Qual empresa *</span>
-                    <input
-                      value={form.empresaAtual}
-                      onChange={(e) => atualizar("empresaAtual", e.target.value)}
-                      placeholder="Nome da empresa"
-                      aria-invalid={!!erro && !form.empresaAtual.trim()}
-                    />
-                  </label>
-                )}
-              </fieldset>
-
-              <fieldset className="secao">
-                <legend>Disponibilidade</legend>
-                <div className="chips" role="group" aria-label="Turnos disponíveis">
-                  {TURNOS.map((t) => {
-                    const ativo = form.turnos.includes(t.valor);
-                    return (
-                      <button
-                        key={t.valor}
-                        type="button"
-                        aria-pressed={ativo}
-                        className={`chip ${ativo ? "ativo" : ""}`}
-                        onClick={() => alternarTurno(t.valor as Turno)}
-                      >
-                        {t.rotulo}
-                      </button>
-                    );
-                  })}
-                </div>
-              </fieldset>
-
-              <fieldset className="secao">
-                <legend>Locomoção</legend>
-                <span className="rotulo">Meios de locomoção</span>
-                <Chips rotulo="Meios de locomoção" opcoes={TRANSPORTES} valor={form.transportes} onChange={(v) => atualizar("transportes", v)} />
-                <span className="rotulo">Onde pode trabalhar</span>
-                <div className="segmento" role="radiogroup" aria-label="Região de trabalho">
-                  {REGIOES.map((o) => (
-                    <button
-                      key={o.valor}
-                      type="button"
-                      role="radio"
-                      aria-checked={form.regiao === o.valor}
-                      className={`segmento-btn ${form.regiao === o.valor ? "ativo entrada" : ""}`}
-                      onClick={() => atualizar("regiao", o.valor)}
-                    >
-                      {o.rotulo}
-                    </button>
-                  ))}
-                </div>
-              </fieldset>
+                </>
+              } />
 
               {erro && (
                 <p className="erro" role="alert" key={erro}>
