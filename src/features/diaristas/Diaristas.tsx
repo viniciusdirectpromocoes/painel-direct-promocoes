@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { Dados, Diarista, SetDados } from "../../core/types";
-import { upsert } from "../../core/store";
+import { upsert, type StatusAprovacao } from "../../core/store";
 import { uid } from "../../core/format";
 import { copiarTexto } from "../../core/clipboard";
 import { SETORES } from "../../core/constants";
@@ -11,9 +11,14 @@ import { CamposDiarista, novoFormularioDiarista, validarDiarista, type Form } fr
 import { ConvitesAutocadastro } from "./ConvitesAutocadastro";
 import "../../styles/forms.css";
 
-type Props = { dados: Dados; setDados: SetDados; notificar: (t: string) => void };
+type Props = {
+  dados: Dados;
+  setDados: SetDados;
+  notificar: (t: string) => void;
+  aprovarAutocadastro: (id: string) => Promise<StatusAprovacao>;
+};
 
-export function Diaristas({ dados, setDados, notificar }: Props) {
+export function Diaristas({ dados, setDados, notificar, aprovarAutocadastro }: Props) {
   const [form, setForm] = useState<Form>(novoFormularioDiarista);
   const [editandoId, setEditandoId] = useState<string | null>(null);
   const [formAberto, setFormAberto] = useState(false);
@@ -159,15 +164,19 @@ export function Diaristas({ dados, setDados, notificar }: Props) {
         </article>
       </div>
 
-      <section className="painel rise" style={{ animationDelay: "120ms" }}>
+      <div className="diaristas-visoes" role="group" aria-label="Seções de diaristas">
+        <button type="button" className={`botao mini ${mostrarConvites ? "secundario" : "primario"}`} aria-pressed={!mostrarConvites} onClick={() => setMostrarConvites(false)}>Lista de diaristas</button>
+        <button type="button" className={`botao mini ${mostrarConvites ? "primario" : "secundario"}`} aria-pressed={mostrarConvites} onClick={() => setMostrarConvites(true)}>Convites de autocadastro</button>
+      </div>
+
+      <div hidden={!mostrarConvites}>
+        <ConvitesAutocadastro visivel={mostrarConvites} notificar={notificar} aprovarAutocadastro={aprovarAutocadastro} />
+      </div>
+      <section className="painel rise diaristas-lista" hidden={mostrarConvites} style={{ animationDelay: "120ms" }}>
         <div className="painel-topo">
           <h2>Lista ({total})</h2>
-          <div className="autocadastro-acoes">
-            <button type="button" className="botao secundario mini" aria-expanded={mostrarConvites} onClick={() => setMostrarConvites(!mostrarConvites)}>Convites de autocadastro</button>
-            <button type="button" className="botao primario mini" onClick={abrirCadastro}>+ Cadastrar</button>
-          </div>
+          <button type="button" className="botao primario mini" onClick={abrirCadastro}>+ Cadastrar</button>
         </div>
-        {mostrarConvites && <ConvitesAutocadastro notificar={notificar} />}
         <input
           className="busca"
           type="search"

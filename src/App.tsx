@@ -171,7 +171,7 @@ export function App() {
 type AreaProps = { usuario: Usuario; sair: () => void; tema: "claro" | "escuro"; alternarTema: () => void };
 
 function AreaLogada({ usuario, sair, tema, alternarTema }: AreaProps) {
-  const { dados, setDados, carregado, erroSync } = useDados(usuario.id);
+  const { dados, setDados, carregado, erroSync, aprovarAutocadastro } = useDados(usuario.id);
   const [pagina, setPagina] = useState<Pagina>("painel");
   const [recolhida, setRecolhida] = useState(false);
   const [maisAberto, setMaisAberto] = useState(false);
@@ -335,7 +335,7 @@ function AreaLogada({ usuario, sair, tema, alternarTema }: AreaProps) {
 
       <main className="conteudo" key={pagina}>
         {pagina === "painel" && <Painel dados={dados} irPara={navegar} />}
-        {pagina === "diaristas" && <Diaristas dados={dados} setDados={setDados} notificar={notificar} />}
+        {pagina === "diaristas" && <Diaristas dados={dados} setDados={setDados} notificar={notificar} aprovarAutocadastro={aprovarAutocadastro} />}
         {pagina === "lojas" && <Lojas dados={dados} setDados={setDados} notificar={notificar} />}
         {pagina === "pedidos" && <Pedidos dados={dados} setDados={setDados} notificar={notificar} />}
         {pagina === "operacao" && <Operacao dados={dados} />}

@@ -1155,6 +1155,11 @@ aside.side .nav-marca svg { width: 18px; height: 18px; }
 .autocadastro-pagina .painel { min-width: 0; }
 .autocadastro-pagina h1 { font-size: clamp(23px, 5vw, 32px); }
 .autocadastro-acoes { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.diaristas-visoes { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.diaristas-visoes .botao { flex: 0 1 auto; }
+.diaristas-lista[hidden] { display: none; }
+.autocadastro-filtro { width: min(100%, 250px); }
+.autocadastro-acoes .autocadastro-recusar { color: var(--red); }
 .autocadastro-link { flex: 1 1 240px; min-width: 0; }
 .autocadastro-dados { padding: 8px 10px; }
 .autocadastro-revisar { padding: 5px 8px; justify-self: start; }
