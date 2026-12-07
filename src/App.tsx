@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Pagina } from "./core/types";
 import { useDados } from "./core/store";
 import { encerrarSessao, sessaoAtual, type Usuario } from "./core/auth";
@@ -14,7 +14,7 @@ import { Financeiro } from "./features/financeiro/Financeiro";
 
 const ICONE_BASE = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
 
-const PAGINAS: { id: Pagina; rotulo: string; icone: ReactNode }[] = [
+const PAGINAS: { id: Pagina; rotulo: string; icone: ReactNode; noMenuMais?: true }[] = [
   {
     id: "painel",
     rotulo: "Painel",
@@ -42,6 +42,7 @@ const PAGINAS: { id: Pagina; rotulo: string; icone: ReactNode }[] = [
   {
     id: "lojas",
     rotulo: "Lojas",
+    noMenuMais: true,
     icone: (
       <svg {...ICONE_BASE}>
         <path d="M3 9l1.5-5h15L21 9" />
@@ -65,6 +66,7 @@ const PAGINAS: { id: Pagina; rotulo: string; icone: ReactNode }[] = [
   {
     id: "operacao",
     rotulo: "Operação",
+    noMenuMais: true,
     icone: (
       <svg {...ICONE_BASE}>
         <path d="M4 6h16M4 12h16M4 18h16" />
@@ -88,6 +90,7 @@ const PAGINAS: { id: Pagina; rotulo: string; icone: ReactNode }[] = [
   {
     id: "assistente",
     rotulo: "Assistente",
+    noMenuMais: true,
     icone: (
       <svg {...ICONE_BASE}>
         <path d="M20 11a8 8 0 0 1-8 8 9 9 0 0 1-3.4-.7L4 20l1.2-4A8 8 0 1 1 20 11Z" />
@@ -96,6 +99,9 @@ const PAGINAS: { id: Pagina; rotulo: string; icone: ReactNode }[] = [
     ),
   },
 ];
+
+const ATALHOS = PAGINAS.filter((p) => !p.noMenuMais);
+const OPCOES_MAIS = PAGINAS.filter((p) => p.noMenuMais);
 
 export function App() {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
@@ -168,9 +174,41 @@ function AreaLogada({ usuario, sair, tema, alternarTema }: AreaProps) {
   const { dados, setDados, carregado, erroSync } = useDados(usuario.id);
   const [pagina, setPagina] = useState<Pagina>("painel");
   const [recolhida, setRecolhida] = useState(false);
+  const [maisAberto, setMaisAberto] = useState(false);
   const [aviso, setAviso] = useState<{ texto: string; id: number } | null>(null);
+  const menuMais = useRef<HTMLDivElement>(null);
+  const botaoMais = useRef<HTMLButtonElement>(null);
 
-  const indice = PAGINAS.findIndex((p) => p.id === pagina);
+  const indice = ATALHOS.findIndex((p) => p.id === pagina);
+  const maisAtivo = indice === -1;
+
+  function navegar(destino: Pagina) {
+    setMaisAberto(false);
+    setPagina(destino);
+  }
+
+  useEffect(() => {
+    if (!maisAberto) return;
+
+    function fecharAoSair(evento: Event) {
+      if (!menuMais.current?.contains(evento.target as Node)) setMaisAberto(false);
+    }
+
+    function fecharComEscape(evento: KeyboardEvent) {
+      if (evento.key !== "Escape") return;
+      botaoMais.current?.focus();
+      setMaisAberto(false);
+    }
+
+    document.addEventListener("pointerdown", fecharAoSair);
+    document.addEventListener("focusin", fecharAoSair);
+    document.addEventListener("keydown", fecharComEscape);
+    return () => {
+      document.removeEventListener("pointerdown", fecharAoSair);
+      document.removeEventListener("focusin", fecharAoSair);
+      document.removeEventListener("keydown", fecharComEscape);
+    };
+  }, [maisAberto]);
 
   function notificar(texto: string) {
     setAviso({ texto, id: Date.now() });
@@ -210,20 +248,58 @@ function AreaLogada({ usuario, sair, tema, alternarTema }: AreaProps) {
           <span
             className="nav-ind"
             aria-hidden="true"
-            style={{ transform: `translateY(${indice * 56}px)` }}
+            style={{ transform: `translateY(${(maisAtivo ? ATALHOS.length : indice) * 56}px)` }}
           />
-          {PAGINAS.map((p) => (
+          {ATALHOS.map((p) => (
             <button
               key={p.id}
               type="button"
               className={`nav-btn ${pagina === p.id ? "ativo" : ""}`}
               aria-current={pagina === p.id ? "page" : undefined}
-              onClick={() => setPagina(p.id)}
+              aria-label={p.rotulo}
+              title={recolhida ? p.rotulo : undefined}
+              onClick={() => navegar(p.id)}
             >
               <span className="nav-marca">{p.icone}</span>
               <span>{p.rotulo}</span>
             </button>
           ))}
+          <div className="nav-mais" ref={menuMais}>
+            <button
+              ref={botaoMais}
+              type="button"
+              className={`nav-btn ${maisAtivo ? "ativo" : ""}`}
+              aria-label="Mais"
+              aria-expanded={maisAberto}
+              aria-controls="nav-opcoes-mais"
+              title={recolhida ? "Mais" : undefined}
+              onClick={() => setMaisAberto((aberto) => !aberto)}
+            >
+              <span className="nav-marca">
+                <svg {...ICONE_BASE}>
+                  <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3.5" />
+                </svg>
+              </span>
+              <span>Mais</span>
+            </button>
+            <div id="nav-opcoes-mais" className="nav-balao" hidden={!maisAberto}>
+              {OPCOES_MAIS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="nav-opcao"
+                  aria-current={pagina === p.id ? "page" : undefined}
+                  onClick={() => {
+                    botaoMais.current?.focus();
+                    navegar(p.id);
+                  }}
+                >
+                  <span className="nav-marca">{p.icone}</span>
+                  <span>{p.rotulo}</span>
+                </button>
+              ))}
+            </div>
+          </div>
         </nav>
 
         <div className="usuario-bloco">
@@ -258,7 +334,7 @@ function AreaLogada({ usuario, sair, tema, alternarTema }: AreaProps) {
       </aside>
 
       <main className="conteudo" key={pagina}>
-        {pagina === "painel" && <Painel dados={dados} irPara={setPagina} />}
+        {pagina === "painel" && <Painel dados={dados} irPara={navegar} />}
         {pagina === "diaristas" && <Diaristas dados={dados} setDados={setDados} notificar={notificar} />}
         {pagina === "lojas" && <Lojas dados={dados} setDados={setDados} notificar={notificar} />}
         {pagina === "pedidos" && <Pedidos dados={dados} setDados={setDados} notificar={notificar} />}

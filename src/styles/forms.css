@@ -350,7 +350,7 @@ button.financeiro-divida-cabecalho:focus-visible { outline: 2px solid var(--bran
 .side-toggle:active { transform: scale(0.92); }
 .side-toggle:focus-visible { outline: 3px solid var(--cyan); outline-offset: 2px; }
 
-.shell-recolhida .side { padding: 24px 12px; overflow: hidden; }
+.shell-recolhida .side { padding: 24px 12px; }
 .shell-recolhida .marca { flex-direction: column; gap: 10px; padding: 0; }
 .shell-recolhida .marca-nome,
 .shell-recolhida .btn-rotulo,
@@ -891,10 +891,12 @@ div.shell { grid-template-columns: 272px 1fr; }
 div.shell.shell-recolhida { grid-template-columns: 108px 1fr; }
 aside.side {
   top: 16px;
+  z-index: 30;
   align-self: start;
   height: auto;
   margin: 16px 0 16px 16px;
   padding: 20px 14px;
+  gap: 20px;
   border-radius: 24px;
   background: var(--panel);
   border: 1px solid var(--linha);
@@ -956,17 +958,64 @@ aside.side .side-acao.perigo:hover { color: var(--red); }
 .shell-recolhida aside.side .usuario-bloco { gap: 6px; }
 aside.side .nav-marca svg { width: 18px; height: 18px; }
 
+.nav-mais > .nav-btn { width: 100%; }
+.nav-balao {
+  position: absolute;
+  z-index: 2;
+  inset: auto auto 0 calc(100% + 24px);
+  width: min(220px, calc(100vw - 32px));
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 14px 36px -12px rgba(1, 16, 84, 0.45);
+  transform-origin: bottom left;
+}
+.nav-balao:not([hidden]) {
+  display: grid;
+  gap: 3px;
+  animation: nav-balao-entra 250ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes nav-balao-entra {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+.nav-opcao {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 150ms var(--ease);
+}
+.nav-opcao:hover,
+.nav-opcao[aria-current="page"] { background: var(--hover-soft); }
+.nav-opcao[aria-current="page"] { font-weight: 700; }
+.nav-opcao:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
+
 @media (max-width: 760px) {
   div.shell, div.shell.shell-recolhida { grid-template-columns: 1fr; }
   aside.side {
     margin: 0;
     top: auto;
+    z-index: 40;
     height: auto;
     border-radius: 0;
     box-shadow: none;
     border: 0;
     border-top: 1px solid var(--linha);
     padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  }
+  .nav-balao {
+    inset: auto 0 calc(100% + 12px) auto;
+    transform-origin: bottom right;
   }
   aside.side .nav-btn { flex-direction: column; }
   aside.side .nav-btn.ativo,
@@ -988,7 +1037,7 @@ aside.side .nav-marca svg { width: 18px; height: 18px; }
 }
 .aviso-erro { background: var(--red); color: #fff; bottom: 76px; }
 
-/* Celular: barra de navegação com os 4 ícones, tema e sair no topo, cards e botões mais confortáveis */
+/* Celular: atalhos na barra inferior, tema e sair no topo */
 @media (max-width: 760px) {
   .conteudo {
     padding: calc(68px + env(safe-area-inset-top, 0px)) 14px calc(110px + env(safe-area-inset-bottom, 0px));
@@ -1019,7 +1068,7 @@ aside.side .nav-marca svg { width: 18px; height: 18px; }
 
   aside.side .nav {
     display: grid;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 4px;
     width: 100%;
   }
@@ -1029,7 +1078,7 @@ aside.side .nav-marca svg { width: 18px; height: 18px; }
     gap: 3px;
     height: 58px;
     padding: 0 2px;
-    font-size: clamp(9px, 2.4vw, 11px);
+    font-size: 11px;
     font-weight: 500;
     border-radius: 14px;
   }
