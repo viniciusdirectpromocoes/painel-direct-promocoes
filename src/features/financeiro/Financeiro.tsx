@@ -114,6 +114,7 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
   const [redesSelecionadas, setRedesSelecionadas] = useState<string[]>([]);
   const [lojasSelecionadas, setLojasSelecionadas] = useState<string[]>([]);
   const [pendenciasSelecionadas, setPendenciasSelecionadas] = useState<string[]>([]);
+  const [pagosSelecionados, setPagosSelecionados] = useState<string[]>([]);
 
   const todosSetores = useMemo(() => [...SETORES, ...dados.setoresExtras], [dados.setoresExtras]);
   const coresDasRedes = useMemo(
@@ -165,8 +166,22 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
     : lancamentosVisiveis;
   const gruposPendencias = filtro === "pendentes" ? agruparPendenciasPorRede(pendencias, redeDoLancamento, redesSelecionadas) : [];
   const totalPendenciasVisiveis = centavos(gruposPendencias.reduce((soma, grupo) => soma + grupo.subtotal, 0));
+  const gruposPagos = filtro === "pagos"
+    ? agruparPorDiarista(lancamentosVisiveis, dados.diaristas, "Pagamento")
+      .flatMap((linha) => "grupo" in linha ? [{
+        ...linha.grupo,
+        total: centavos(linha.grupo.itens.reduce((soma, item) => soma + valorDaSaida(item), 0)),
+      }] : [])
+      .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"))
+    : [];
+  const selecaoPaga = gruposPagos.filter(({ chave }) => pagosSelecionados.includes(chave));
+  const idsPagosVisiveis = new Set(selecaoPaga.flatMap(({ itens }) => itens.map(({ id }) => id)));
+  const itensPagos = pagosSelecionados.length
+    ? lancamentosVisiveis.filter(({ id }) => idsPagosVisiveis.has(id))
+    : lancamentosVisiveis;
+  const totalSelecionado = centavos(selecaoPaga.reduce((soma, grupo) => soma + grupo.total, 0));
   const secoes = filtro === "pendentes" ? gruposPendencias :
-    [{ rede: "", itens: lancamentosVisiveis, subtotal: 0 }];
+    [{ rede: "", itens: filtro === "pagos" ? itensPagos : lancamentosVisiveis, subtotal: 0 }];
   const opcoesPendencias = filtro === "pendentes"
     ? agruparPendenciasPorRede(lancamentosVisiveis, redeDoLancamento, redesSelecionadas).flatMap(({ itens }) => itens)
     : [];
@@ -175,7 +190,7 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
     if (!pendencias.length) return;
     const blocos = gruposPendencias.map(({ rede, itens, subtotal }) => {
       const nomeRede = rede || "Sem rede";
-      const linhas = agruparPorDiarista(itens, dados.diaristas, true)
+      const linhas = agruparPorDiarista(itens, dados.diaristas, "Diárias")
         .map((linha) => "grupo" in linha
           ? {
               nome: linha.grupo.nome,
@@ -189,6 +204,14 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
     const texto = [...blocos, `🧾 *Total de todas as redes: ${moeda(totalPendenciasVisiveis)}*`].join("\n\n");
     const copiado = await copiarTexto(texto);
     notificar(copiado ? "Pendências copiadas" : "Não foi possível copiar. Tente novamente.");
+  }
+
+  async function copiarPagamentos() {
+    if (!selecaoPaga.length) return;
+    const linhas = selecaoPaga.map(({ nome, total }) => `• ${nome} — ${moeda(total)}`);
+    const texto = ["✅ *Pagamentos realizados*", ...linhas, "", `💰 *Total pago: ${moeda(totalSelecionado)}*`].join("\n");
+    const copiado = await copiarTexto(texto);
+    notificar(copiado ? "Pagamentos copiados" : "Não foi possível copiar. Tente novamente.");
   }
 
   const valorNumerico = lerValor(form.valor);
@@ -512,6 +535,7 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
           onChange={(e) => {
             setBusca(e.target.value);
             setPendenciasSelecionadas([]);
+            setPagosSelecionados([]);
           }}
           aria-label="Buscar lançamentos"
         />
@@ -564,9 +588,23 @@ export function Financeiro({ dados, setDados, notificar }: Props) {
           </div>
         )}
 
+        {filtro === "pagos" && (
+          <div className="financeiro-filtros-pendencias" aria-label="Seleção de pagamentos">
+            <FiltroMultiplo titulo="Selecionar diaristas" opcoes={gruposPagos.map(({ chave, nome, total }) => ({
+              valor: chave,
+              rotulo: `${nome} · ${moeda(total)}`,
+            }))} selecionados={selecaoPaga.map(({ chave }) => chave)} onChange={setPagosSelecionados} />
+            <div className="financeiro-filtros-acoes">
+              {selecaoPaga.length > 0 && <span className="financeiro-pendencias-total">Total selecionado <strong>{moeda(totalSelecionado)}</strong></span>}
+              {pagosSelecionados.length > 0 && <button type="button" className="link" onClick={() => setPagosSelecionados([])}>Limpar seleção</button>}
+              <button type="button" className="botao primario mini" onClick={copiarPagamentos} disabled={!selecaoPaga.length}>Copiar selecionados</button>
+            </div>
+          </div>
+        )}
+
         {dados.lancamentos.length === 0 ? (
           <p className="vazio">Nenhum lançamento ainda. Clique em "+ Cadastrar" para começar.</p>
-        ) : (filtro === "pendentes" ? pendencias.length : lancamentosVisiveis.length) === 0 ? (
+        ) : secoes.every(({ itens }) => itens.length === 0) ? (
           <p className="vazio">Nenhum lançamento com esses filtros.</p>
         ) : secoes.map(({ rede, itens, subtotal }) => (
           <section className={filtro === "pendentes" ? "financeiro-pendencias-rede" : undefined} key={rede}>
